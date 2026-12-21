@@ -36,6 +36,7 @@ from config import (
     LOGS_DIR,
     OUTPUTS_DIR,
     PAPER_DEFS,
+    PRESENTATION_DEFS,
     ROOT,
     STATIC_DIR,
     TONE_OPTIONS,
@@ -47,6 +48,7 @@ from handwriting_engine import (
     list_outputs,
     load_output,
     make_font_samples,
+    make_paper_thumbnails,
     render_handwriting,
 )
 
@@ -89,8 +91,9 @@ def create_app() -> Flask:
 
     try:
         make_font_samples(STATIC_DIR)
+        make_paper_thumbnails(STATIC_DIR)
     except Exception:
-        log.exception("Font sample generation failed")
+        log.exception("Static sample generation failed")
 
     @app.before_request
     def _touch_activity() -> None:
@@ -121,6 +124,7 @@ def create_app() -> Flask:
             version=APP_VERSION,
             fonts=fonts,
             papers=PAPER_DEFS,
+            presentations=PRESENTATION_DEFS,
             inks=INK_OPTIONS,
             lengths=[{"id": key, **value} for key, value in LENGTH_OPTIONS.items()],
             tones=TONE_OPTIONS,
@@ -167,6 +171,7 @@ def create_app() -> Flask:
                     line_spacing=payload.get("line_spacing", 116),
                     show_page_numbers=bool(payload.get("show_page_numbers", True)),
                     indent=bool(payload.get("indent", True)),
+                    presentation=str(payload.get("presentation") or "photo"),
                     seed=payload.get("seed"),
                 )
             return jsonify(ok=True, **meta)
@@ -190,6 +195,8 @@ def create_app() -> Flask:
                     "preview": meta.get("preview", ""),
                     "font_name": meta.get("font_name", ""),
                     "paper_name": meta.get("paper_name", ""),
+                    "presentation": meta.get("presentation", "scan"),
+                    "presentation_name": meta.get("presentation_name", "扫描纸面"),
                 }
             )
         return jsonify(ok=True, items=items)
@@ -210,12 +217,17 @@ def create_app() -> Flask:
             return jsonify(ok=False, error="这条记录已经不存在。"), 404
         out_dir = OUTPUTS_DIR / out_id
         buffer = io.BytesIO()
+        seen: set[str] = set()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             for page in meta.get("pages", []):
-                file_name = Path(str(page.get("png", ""))).name
-                target = out_dir / file_name
-                if target.is_file():
-                    archive.write(target, arcname=file_name)
+                for key in ("png", "photo"):
+                    file_name = Path(str(page.get(key, ""))).name
+                    if not file_name:
+                        continue
+                    target = out_dir / file_name
+                    if target.is_file() and file_name not in seen:
+                        archive.write(target, arcname=file_name)
+                        seen.add(file_name)
             pdf_file = out_dir / str(meta.get("pdf_name") or "手写稿.pdf")
             if pdf_file.is_file():
                 archive.write(pdf_file, arcname=pdf_file.name)

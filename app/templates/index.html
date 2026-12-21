@@ -21,7 +21,7 @@
       </div>
       <div class="brand-copy">
         <h1>AI 手写工坊</h1>
-        <p>本地 AI 写稿 · 仿真手写排版 · 一键成稿</p>
+        <p>本地 AI 写稿 · 真实纸纹手写 · 一键成稿</p>
       </div>
     </div>
 
@@ -141,8 +141,19 @@
           </div>
 
           <div class="field">
-            <label>纸张</label>
+            <div class="label-row">
+              <label>纸张</label>
+              <span class="mini-tip">真实纸纹 · 自然纤维与折痕</span>
+            </div>
             <div class="paper-grid" id="paperGrid"></div>
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <label>呈现方式</label>
+              <span class="mini-tip" id="presentationDesc">木桌上的纸张 · 自然光影与角度</span>
+            </div>
+            <div class="segmented" id="presentationSeg"></div>
           </div>
 
           <div class="field">
@@ -224,19 +235,19 @@
       <div class="preview-stage" id="previewStage">
         <div class="preview-empty" id="previewEmpty">
           <div class="sample-wrap">
-            <div class="sample-sheet">
-              <img id="sampleImage" src="/static/sample-page.jpg" alt="手写稿效果示例">
-              <span class="sample-tag">效果示例</span>
+            <div class="sample-sheet sample-photo">
+              <img id="sampleImage" src="/static/sample-page.jpg" alt="桌面实拍手写稿效果示例">
+              <span class="sample-tag">桌面实拍示例</span>
             </div>
           </div>
           <div class="empty-copy">
             <span class="eyebrow">从一句话到一页手写稿</span>
             <h3>把想法交给 AI，把温度留在纸上</h3>
-            <p>在左侧写下题目，生成正文；再选一种字迹和纸张，就能得到可打印的手写稿。</p>
+            <p>在左侧写下题目，生成正文；再选一种字迹、一张真实纸纹和呈现方式，就能得到像实拍一样的手写稿。</p>
             <ol class="empty-steps">
               <li><b>1</b><span>写下题目，<em>AI 生成正文</em></span></li>
-              <li><b>2</b><span>挑选字迹、纸张与书写状态</span></li>
-              <li><b>3</b><span>导出 PDF 或高清 PNG 打印</span></li>
+              <li><b>2</b><span>选字迹、真实纸纹与呈现方式</span></li>
+              <li><b>3</b><span>导出 PDF、实拍图或高清 PNG</span></li>
             </ol>
           </div>
         </div>
@@ -354,8 +365,8 @@
       </div>
       <div class="help-body">
         <div class="help-step"><b>01</b><div><h3>写下题目或要求</h3><p>在“让 AI 写一篇”里输入题目、主题或要点，选篇幅和文风，点“AI 生成正文”。也可以直接粘贴自己写好的文章。</p></div></div>
-        <div class="help-step"><b>02</b><div><h3>修改与排版</h3><p>正文可以任意修改。选字迹、纸张、墨水和书写状态；“工整”适合作业，“随性”更像随手写的草稿。点“生成手写稿”。</p></div></div>
-        <div class="help-step"><b>03</b><div><h3>导出与打印</h3><p>生成后可下载 PDF 或图片包。PDF 是标准 A4、300 DPI，可直接打印；所有成品也保存在程序目录的 outputs 文件夹。</p></div></div>
+        <div class="help-step"><b>02</b><div><h3>修改与排版</h3><p>正文可以任意修改。选字迹、真实纸纹、墨水和书写状态；“呈现方式”可选“桌面实拍”（木桌上的纸张，带光影和角度）或“扫描纸面”（平铺，适合打印）。</p></div></div>
+        <div class="help-step"><b>03</b><div><h3>导出与打印</h3><p>生成后可下载 PDF、实拍图或图片包。PDF 始终是标准 A4、300 DPI 的平面扫描版，可直接打印；实拍图与高清 PNG 适合分享或留档，所有成品都在 outputs 文件夹。</p></div></div>
         <div class="help-tip"><b>小提示</b><span>本地 AI 首次生成需要几秒钟载入模型。若想要更强的文笔，可在右上角“AI 引擎”里切换到 DeepSeek 等外部接口，填入自己的 API Key 即可。</span></div>
         <div class="help-tip soft"><b>使用建议</b><span>AI 生成的内容请结合自己的真实经历修改，核对事实后再用于作业或正式材料；手写稿仅改变呈现方式，不改变内容责任。</span></div>
       </div>

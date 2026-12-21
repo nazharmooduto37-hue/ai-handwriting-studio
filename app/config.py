@@ -25,7 +25,7 @@ SETTINGS_FILE = DATA_DIR / "settings.json"
 A4_W = 2480
 A4_H = 3508
 DPI = 300
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 APP_NAME = "AI 手写工坊"
 
 WINDIR = Path(os.environ.get("WINDIR", r"C:\Windows"))
@@ -38,6 +38,22 @@ FONT_DEFS = [
         "name": "悠哉手写",
         "desc": "自然随性 · 清秀",
         "file": FONTS_DIR / "Yozai-Regular.ttf",
+        "sample": "手写",
+        "license": "SIL OFL 1.1",
+    },
+    {
+        "id": "wenkai",
+        "name": "文楷手写",
+        "desc": "端正清秀 · 耐看",
+        "file": FONTS_DIR / "LXGWWenKai-Regular.ttf",
+        "sample": "手写",
+        "license": "SIL OFL 1.1",
+    },
+    {
+        "id": "xiaolai",
+        "name": "小赖手写",
+        "desc": "圆润轻松 · 可爱",
+        "file": FONTS_DIR / "Xiaolai-Regular.ttf",
         "sample": "手写",
         "license": "SIL OFL 1.1",
     },
@@ -60,11 +76,16 @@ FONT_DEFS = [
 ]
 
 PAPER_DEFS = [
-    {"id": "white", "name": "纯白纸", "desc": "干净清爽"},
+    {"id": "white", "name": "纯白纸", "desc": "真实纸纹"},
     {"id": "lined", "name": "横线信纸", "desc": "经典蓝线"},
     {"id": "grid", "name": "方格稿纸", "desc": "一格一字"},
     {"id": "dotted", "name": "点阵纸", "desc": "轻盈手账"},
     {"id": "kraft", "name": "牛皮纸", "desc": "复古温暖"},
+]
+
+PRESENTATION_DEFS = [
+    {"id": "photo", "name": "桌面实拍", "desc": "木桌上的纸张 · 自然光影与角度"},
+    {"id": "scan", "name": "扫描纸面", "desc": "边缘到边缘的真实纸张质感 · 适合打印"},
 ]
 
 INK_OPTIONS = [

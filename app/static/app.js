@@ -11,6 +11,7 @@
     status: null,
     fonts: [],
     papers: [],
+    presentations: [],
     inks: [],
     lengths: [],
     tones: [],
@@ -19,6 +20,7 @@
     settings: { engine: "local", base_url: "", api_key: "", model: "" },
     selectedFont: "yozai",
     selectedPaper: "lined",
+    selectedPresentation: "photo",
     inkHex: "#1f2d4d",
     length: "medium",
     neatness: 76,
@@ -54,6 +56,8 @@
     fontGrid: $("#fontGrid"),
     fontDesc: $("#fontDesc"),
     paperGrid: $("#paperGrid"),
+    presentationSeg: $("#presentationSeg"),
+    presentationDesc: $("#presentationDesc"),
     inkRow: $("#inkRow"),
     inkName: $("#inkName"),
     neatSeg: $("#neatSeg"),
@@ -234,7 +238,7 @@
   function renderPapers() {
     el.paperGrid.innerHTML = state.papers.map((paper) =>
       `<button type="button" class="paper-card" data-id="${esc(paper.id)}" title="${esc(paper.desc)}">
-        <span class="paper-swatch swatch-${esc(paper.id)}"></span>
+        <span class="paper-swatch" style="background-image:url('/static/paper-thumbs/${esc(paper.id)}.jpg')"></span>
         <span class="paper-name">${esc(paper.name)}</span>
         <span class="paper-desc">${esc(paper.desc)}</span>
       </button>`
@@ -259,6 +263,33 @@
     } else {
       el.lineSpacingVal.textContent = el.lineSpacingRange.value;
     }
+    if (persist) saveDraft();
+  }
+
+  function renderPresentations() {
+    if (!state.presentations.length) {
+      state.presentations = [
+        { id: "photo", name: "桌面实拍", desc: "木桌上的纸张 · 自然光影与角度" },
+        { id: "scan", name: "扫描纸面", desc: "边缘到边缘的真实纸张质感 · 适合打印" },
+      ];
+    }
+    el.presentationSeg.innerHTML = state.presentations.map((item) =>
+      `<button type="button" data-presentation="${esc(item.id)}" title="${esc(item.desc)}">${esc(item.name)}</button>`
+    ).join("");
+    $$("button", el.presentationSeg).forEach((btn) => {
+      btn.addEventListener("click", () => selectPresentation(btn.dataset.presentation));
+    });
+    if (!state.presentations.some((p) => p.id === state.selectedPresentation)) {
+      state.selectedPresentation = state.presentations[0] ? state.presentations[0].id : "photo";
+    }
+    selectPresentation(state.selectedPresentation, false);
+  }
+
+  function selectPresentation(presentationId, persist = true) {
+    state.selectedPresentation = presentationId;
+    $$("button", el.presentationSeg).forEach((b) => b.classList.toggle("active", b.dataset.presentation === presentationId));
+    const item = state.presentations.find((p) => p.id === presentationId);
+    el.presentationDesc.textContent = item ? item.desc : "";
     if (persist) saveDraft();
   }
 
@@ -316,6 +347,7 @@
       signature: el.signatureInput.value,
       selectedFont: state.selectedFont,
       selectedPaper: state.selectedPaper,
+      selectedPresentation: state.selectedPresentation,
       inkHex: state.inkHex,
       length: state.length,
       tone: el.toneSelect.value,
@@ -359,6 +391,7 @@
     if (typeof draft.inkHex === "string" && /^#[0-9a-fA-F]{6}$/.test(draft.inkHex)) state.inkHex = draft.inkHex;
     if (state.fonts.some((f) => f.id === draft.selectedFont)) state.selectedFont = draft.selectedFont;
     if (state.papers.some((p) => p.id === draft.selectedPaper)) state.selectedPaper = draft.selectedPaper;
+    if (state.presentations.some((p) => p.id === draft.selectedPresentation)) state.selectedPresentation = draft.selectedPresentation;
     if (state.lengths.some((item) => item.id === draft.length)) state.length = draft.length;
     if (typeof draft.tone === "string" && state.tones.includes(draft.tone)) el.toneSelect.value = draft.tone;
     if (typeof draft.lastAutoTitle === "string") state.lastAutoTitle = draft.lastAutoTitle;
@@ -374,6 +407,7 @@
     $$("button", el.lengthSeg).forEach((b) => b.classList.toggle("active", b.dataset.length === state.length));
     selectFont(state.selectedFont, false);
     selectPaper(state.selectedPaper, false);
+    selectPresentation(state.selectedPresentation, false);
     selectNeatness(state.neatness, false);
     setInk(state.inkHex, currentInkName(), false);
     el.fontSizeVal.textContent = el.fontSizeRange.value;
@@ -416,9 +450,9 @@
     },
     render: {
       title: "正在生成手写稿",
-      text: "正在铺好纸张…",
-      notes: ["正在铺好纸张…", "正在逐字誊写…", "正在调整笔迹…", "正在装订 PDF…"],
-      tail: "A4 · 300 DPI，页数较多时需要多等几秒。",
+      text: "正在铺好真实纸纹…",
+      notes: ["正在铺好真实纸纹…", "正在逐字誊写…", "正在调墨、晕染与光影…", "正在拍摄桌面实拍并装订 PDF…"],
+      tail: "A4 · 300 DPI 高清渲染 + 桌面实拍，页数较多时需要多等几秒。",
     },
   };
 
@@ -533,10 +567,13 @@
     el.previewEmpty.hidden = true;
     el.previewContent.hidden = false;
     el.previewActions.hidden = false;
+    const mode = meta.presentation === "photo" ? "photo" : "scan";
+    const presentationName = meta.presentation_name || (mode === "photo" ? "桌面实拍" : "扫描纸面");
     const { pages, pdfHref, baseName } = pagesPayload(meta);
-    el.previewSub.textContent = `${meta.page_count} 页 · ${meta.char_count} 字 · ${meta.font_name || ""} · ${meta.paper_name || ""}`;
+    el.previewSub.textContent = `${meta.page_count} 页 · ${meta.char_count} 字 · ${presentationName} · ${meta.font_name || ""} · ${meta.paper_name || ""}`;
     el.downloadPdfBtn.href = pdfHref;
     el.downloadPdfBtn.setAttribute("download", `${baseName}.pdf`);
+    el.downloadPdfBtn.title = "PDF 始终是 A4 · 300 DPI 的平面扫描版，可直接打印";
     el.downloadZipBtn.onclick = () => {
       window.location.href = `/api/zip/${encodeURIComponent(meta.id)}`;
     };
@@ -548,26 +585,41 @@
       <div class="result-facts">
         <span>共 <b>${esc(meta.page_count)}</b> 页</span>
         <span><b>${esc(meta.char_count)}</b> 字</span>
+        <span>${esc(presentationName)}</span>
         <span>${esc(meta.font_name || "")} · ${esc(meta.paper_name || "")}</span>
         <span>用时 <b>${esc(meta.elapsed)}</b> 秒</span>
       </div>`;
-    el.pagesContainer.innerHTML = pages.map((page, index) => `
-      <article class="page-card" style="animation-delay:${index * 70}ms">
-        <img src="${esc(page.preview)}" alt="第 ${esc(page.page)} 页手写稿预览" loading="lazy">
+    el.pagesContainer.innerHTML = pages.map((page, index) => {
+      const isPhoto = mode === "photo";
+      const previewSrc = isPhoto && page.photo_preview ? page.photo_preview : page.preview;
+      const mainSrc = isPhoto && page.photo ? page.photo : page.png;
+      const mainLabel = isPhoto ? "保存实拍图" : "保存本页 PNG";
+      const mainExt = isPhoto ? "jpg" : "png";
+      const mainSuffix = isPhoto ? "实拍" : "手写稿";
+      const flatLink = isPhoto && page.png
+        ? `<a href="${esc(page.png)}" download="${esc(baseName)}_第${esc(page.page)}页_平面.png">平面 PNG</a>`
+        : "";
+      return `
+      <article class="page-card${isPhoto ? " photo" : ""}" style="animation-delay:${index * 70}ms">
+        <a class="page-zoom" href="${esc(mainSrc)}" target="_blank" rel="noopener" title="点击查看原图">
+          <img src="${esc(previewSrc)}" alt="第 ${esc(page.page)} 页手写稿预览" loading="lazy">
+        </a>
         <div class="page-tools">
           <span class="page-label">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4.5h8l4 4v11H6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 4.5v4h4" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
             第 <span>${esc(page.page)}</span> 页 / 共 ${esc(meta.page_count)} 页
           </span>
           <span class="page-links">
-            <a href="${esc(page.png)}" download="${esc(baseName)}_第${esc(page.page)}页.png">
+            <a href="${esc(mainSrc)}" download="${esc(baseName)}_第${esc(page.page)}页_${mainSuffix}.${mainExt}">
               <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4v10m0 0 3.4-3.4M12 14l-3.4-3.4M5 17v1.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              保存本页 PNG
+              ${mainLabel}
             </a>
-            <a href="${esc(page.png)}" target="_blank" rel="noopener">查看原图</a>
+            ${flatLink}
+            <a href="${esc(mainSrc)}" target="_blank" rel="noopener">查看原图</a>
           </span>
         </div>
-      </article>`).join("");
+      </article>`;
+    }).join("");
     if (opts.scroll !== false) el.previewStage.scrollTop = 0;
   }
 
@@ -592,6 +644,7 @@
       signature: el.signatureInput.value.trim(),
       font_id: state.selectedFont,
       paper_id: state.selectedPaper,
+      presentation: state.selectedPresentation,
       ink_hex: state.inkHex,
       neatness: state.neatness,
       font_size: Number(el.fontSizeRange.value),
@@ -638,7 +691,7 @@
           <img class="history-thumb" src="${esc(item.preview)}" alt="" loading="lazy">
           <button class="history-info" type="button" data-action="open">
             <strong>${esc(item.title || "未命名手写稿")}</strong>
-            <small>${esc(item.created_at)} · ${esc(item.page_count)} 页 · ${esc(item.char_count)} 字 · ${esc(item.font_name)} · ${esc(item.paper_name)}</small>
+            <small>${esc(item.created_at)} · ${esc(item.page_count)} 页 · ${esc(item.char_count)} 字 · ${esc(item.presentation_name || "扫描纸面")} · ${esc(item.font_name)} · ${esc(item.paper_name)}</small>
           </button>
           <button class="history-delete" type="button" data-action="delete" title="删除这份手写稿" aria-label="删除">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7.5 7l.8 12h7.4l.8-12M10 10.5v5M14 10.5v5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -853,6 +906,7 @@
       state.settings = data.settings || state.settings;
       state.fonts = data.fonts || [];
       state.papers = data.papers || [];
+      state.presentations = data.presentations || [];
       state.inks = data.inks || [];
       state.lengths = data.lengths || [];
       state.tones = data.tones || [];
@@ -864,6 +918,7 @@
       renderTones();
       renderFonts();
       renderPapers();
+      renderPresentations();
       renderInks();
       renderPresets();
       applyDraft(loadDraft());
