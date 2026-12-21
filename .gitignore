@@ -1,0 +1,29 @@
+# Runtime / generated files
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.log
+
+# Large downloads (restored by setup.ps1)
+models/*
+!models/.gitkeep
+tools/*
+!tools/.gitkeep
+
+# User data and generated documents
+outputs/*
+!outputs/.gitkeep
+logs/*
+!logs/.gitkeep
+data/edge_profile/
+data/settings.json
+
+# Build / OS noise
+dist/
+build/
+*.egg-info/
+.DS_Store
+Thumbs.db
+desktop.ini
+.pytest_cache/
