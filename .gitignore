@@ -16,8 +16,11 @@ outputs/*
 !outputs/.gitkeep
 logs/*
 !logs/.gitkeep
-data/edge_profile/
-data/settings.json
+data/*
+!data/.gitkeep
+app/static/font-samples/custom-*.png
+app/static/font-samples/personal-*.png
+app/static/paper-thumbs/paper-*.jpg
 
 # Build / OS noise
 dist/

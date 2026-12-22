@@ -24,7 +24,7 @@ import time
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
@@ -48,6 +48,12 @@ from config import (
     PAPER_DEFS,
     PRESENTATION_DEFS,
     STATIC_DIR,
+)
+from font_store import (
+    get_personal_glyph,
+    list_custom_fonts,
+    list_custom_papers,
+    list_personal_fonts,
 )
 
 MAX_TEXT_CHARS = 8000
@@ -93,24 +99,64 @@ def _font_ready(path: str | Path) -> bool:
         return False
 
 
-def available_fonts() -> list[dict[str, Any]]:
-    out = []
+def _all_font_catalog() -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
     for item in FONT_DEFS:
         if _font_ready(item["file"]):
-            out.append({**{k: v for k, v in item.items() if k != "file"}})
+            out.append({**item, "kind": "builtin"})
+    try:
+        for item in list_custom_fonts():
+            if _font_ready(item["file"]):
+                out.append({**item, "kind": "custom"})
+        for item in list_personal_fonts():
+            if _font_ready(item["file"]):
+                out.append({**item, "kind": "personal"})
+    except Exception:
+        # A broken user asset index should never take the built-in app down.
+        pass
+    return out
+
+
+def available_fonts() -> list[dict[str, Any]]:
+    out = []
+    for item in _all_font_catalog():
+        entry = {k: v for k, v in item.items() if k != "file"}
+        entry["sample_url"] = f"/static/font-samples/{item['id']}.png"
+        out.append(entry)
     if not out:
         raise RenderError("字体目录为空，请将字体文件放到 fonts/ 目录。")
     return out
 
 
 def resolve_font(font_id: str | None) -> dict[str, Any]:
-    fonts = [f for f in FONT_DEFS if _font_ready(f["file"])]
+    fonts = _all_font_catalog()
     for f in fonts:
         if f["id"] == font_id:
             return f
     if not fonts:
         raise RenderError("没有找到可用字体，请检查 fonts/ 目录。")
     return fonts[0]
+
+
+def _paper_catalog() -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = [{**item, "kind": "builtin"} for item in PAPER_DEFS]
+    try:
+        out.extend(list_custom_papers())
+    except Exception:
+        pass
+    return out
+
+
+def _custom_paper_file(paper_id: str) -> Path | None:
+    try:
+        for item in list_custom_papers():
+            if item["id"] == paper_id:
+                path = Path(item["file"])
+                if path.is_file():
+                    return path
+    except Exception:
+        pass
+    return None
 
 
 def normalize_ink(ink_hex: str | None) -> tuple[int, int, int]:
@@ -207,16 +253,25 @@ def _fallback_paper(paper_id: str, seed: int) -> Image.Image:
 
 def _paper_texture(paper_id: str, seed: int) -> Image.Image:
     """Load a real scanned-paper texture, crop to A4 ratio, grade and vary it."""
-    key = PAPER_TO_TEXTURE.get(paper_id, "white")
-    src = _load_texture(TEXTURE_FILES.get(key, ""))
+    custom_path = _custom_paper_file(paper_id)
+    is_custom = custom_path is not None
+    if is_custom:
+        try:
+            src = Image.open(custom_path).convert("RGB")
+        except Exception:
+            src = None
+    else:
+        key = PAPER_TO_TEXTURE.get(paper_id, "white")
+        src = _load_texture(TEXTURE_FILES.get(key, ""))
     if src is None:
         return _fallback_paper(paper_id, seed)
 
     rng = random.Random(seed ^ 0x5EEDF00D)
-    if rng.random() < 0.5:
-        src = ImageOps.mirror(src)
-    if rng.random() < 0.30:
-        src = ImageOps.flip(src)
+    if not is_custom:
+        if rng.random() < 0.5:
+            src = ImageOps.mirror(src)
+        if rng.random() < 0.30:
+            src = ImageOps.flip(src)
     w, h = src.size
     target_ratio = A4_W / A4_H
 
@@ -244,7 +299,7 @@ def _paper_texture(paper_id: str, seed: int) -> Image.Image:
         "grid": (1.05, 0.86, 1.0),
         "dotted": (1.06, 0.85, 1.0),
         "kraft": (1.03, 1.0, 1.04),
-    }.get(paper_id, (1.04, 0.9, 1.0))
+    }.get(paper_id, (1.0, 1.0, 1.0) if is_custom else (1.04, 0.9, 1.0))
     image = ImageEnhance.Brightness(image).enhance(grade[0] * rng.uniform(0.985, 1.012))
     image = ImageEnhance.Color(image).enhance(grade[1])
     image = ImageEnhance.Contrast(image).enhance(grade[2])
@@ -301,8 +356,10 @@ def _wavy_line(
             pos += rng.randint(1, 3)
 
 
-def _grid_metrics(font_size: int, body_top: int, bottom_margin: int) -> dict[str, int]:
-    word_spacing = 8
+def _grid_metrics(
+    font_size: int, body_top: int, bottom_margin: int, word_spacing: int = 8
+) -> dict[str, int]:
+    word_spacing = max(2, min(28, int(word_spacing)))
     cell = font_size + word_spacing
     side = 190
     cols = max(8, int((A4_W - 2 * side) / cell))
@@ -326,6 +383,7 @@ def _make_background(
     body_top: int,
     bottom_margin: int,
     seed: int,
+    word_spacing: int = 8,
 ) -> tuple[Image.Image, dict[str, int] | None]:
     """Real textured paper + worn printed rules, multiplied into the sheet."""
     image = _paper_texture(paper_id, seed)
@@ -335,7 +393,7 @@ def _make_background(
     grid: dict[str, int] | None = None
 
     if paper_id == "grid":
-        grid = _grid_metrics(font_size, body_top, bottom_margin)
+        grid = _grid_metrics(font_size, body_top, bottom_margin, word_spacing)
         cell, cols, rows = grid["cell"], grid["cols"], grid["rows"]
         x0, y0 = grid["grid_left"], grid["grid_top"]
         x1, y1 = x0 + cols * cell, y0 + rows * cell
@@ -408,6 +466,7 @@ def _glyph_variant_mask(
     rot_sigma: float = 0.0,
     shear_sigma: float = 0.0,
     elastic: float = 0.0,
+    sprite: Image.Image | None = None,
 ) -> tuple[Image.Image, int, float, float]:
     """Render one glyph occurrence with a slightly different skeleton.
 
@@ -418,7 +477,15 @@ def _glyph_variant_mask(
     size = int(font.size)
     cs = max(48, int(size * 2.2) + 24)
     glyph = Image.new("L", (cs, cs), 0)
-    ImageDraw.Draw(glyph).text((cs / 2.0, cs / 2.0), ch, font=font, fill=255, anchor="mm")
+    if sprite is not None:
+        # User-written glyph: scale to the base font's size, then apply the
+        # exact same per-occurrence warp as a font-backed glyph.
+        target = max(8, int(size * 0.94))
+        sprite = sprite.copy()
+        sprite.thumbnail((target, target), Image.Resampling.LANCZOS)
+        glyph.paste(sprite, (int(cs / 2.0 - sprite.width / 2.0), int(cs / 2.0 - sprite.height / 2.0)))
+    else:
+        ImageDraw.Draw(glyph).text((cs / 2.0, cs / 2.0), ch, font=font, fill=255, anchor="mm")
     theta = rng.gauss(0, rot_sigma) if rot_sigma else 0.0
     shear = rng.gauss(0, shear_sigma) if shear_sigma else 0.0
     c, s = math.cos(theta), math.sin(theta)
@@ -475,6 +542,7 @@ def _draw_loose_line(
     tracking: float = 0.97,
     shape_warp: float = 1.6,
     spacing_jitter: float = 1.0,
+    glyph_provider: Callable[[str], Image.Image | None] | None = None,
 ) -> None:
     """Draw a handwritten-style line using the same glyph variant engine as body."""
     text = text.strip()
@@ -516,6 +584,7 @@ def _draw_loose_line(
                 rot_sigma=rot_sigma,
                 shear_sigma=0.016 + shape_warp * 0.010,
                 elastic=shape_warp * (0.8 + rng.random() * 0.5),
+                sprite=glyph_provider(ch) if glyph_provider is not None else None,
             )
             if fill < 255:
                 gain = fill / 255.0
@@ -535,6 +604,7 @@ def _text_alpha_masks(
     title: str,
     meta: str,
     show_page_numbers: bool,
+    glyph_provider: Callable[[str], Image.Image | None] | None = None,
 ) -> list[np.ndarray]:
     if page_count <= 0:
         return []
@@ -547,12 +617,14 @@ def _text_alpha_masks(
                 masks[0], title, font_path, 118, 138, 255, rng,
                 align="center", x_anchor=A4_W // 2, max_width=max_width,
                 jitter_y=3.4, jitter_rot=3.2, tracking=0.955, shape_warp=2.2, spacing_jitter=1.8,
+                glyph_provider=glyph_provider,
             )
         if meta:
             _draw_loose_line(
                 masks[0], meta, font_path, 52, 294, 226, rng,
                 align="right", x_anchor=A4_W - 210, max_width=max_width,
                 jitter_y=1.6, jitter_rot=2.0, tracking=0.98, shape_warp=1.25, spacing_jitter=0.8,
+                glyph_provider=glyph_provider,
             )
     if show_page_numbers:
         for index, mask in enumerate(masks, start=1):
@@ -561,6 +633,7 @@ def _text_alpha_masks(
                 mask, f"— {index} —", font_path, 46, A4_H - 135, 190, number_rng,
                 align="center", x_anchor=A4_W // 2, max_width=500,
                 jitter_y=1.1, jitter_rot=1.8, tracking=0.99, shape_warp=1.2, spacing_jitter=0.5,
+                glyph_provider=glyph_provider,
             )
     return [np.asarray(mask, dtype=np.float32) for mask in masks]
 
@@ -575,7 +648,8 @@ def _render_body_pages(
     *,
     wild: float,
     grid: dict[str, int] | None,
-) -> list[Image.Image]:
+    glyph_provider: Callable[[str], Image.Image | None] | None = None,
+) -> tuple[list[Image.Image], list[list[dict[str, Any]]]]:
     """Run Handright with per-glyph variants patched into its draw routine.
 
     Handright keeps its own line/grid layout, but every drawn character is
@@ -589,6 +663,8 @@ def _render_body_pages(
     is_grid = grid is not None
     cell = int(grid["cell"]) if grid else 0
     grid_word_spacing = int(grid["word_spacing"]) if grid else 0
+    marks_by_image: dict[int, list[dict[str, Any]]] = {}
+    page_key_order: list[int] = []
 
     def variant_draw_char(draw, char: str, xy: tuple[float, float], font) -> int:
         left, top, right, bottom = font.getbbox(char)
@@ -604,6 +680,7 @@ def _render_body_pages(
                 rot_sigma=0.014 + 0.028 * wild,
                 shear_sigma=0.010 + 0.028 * wild,
                 elastic=0.75 + 0.95 * wild,
+                sprite=glyph_provider(char) if glyph_provider is not None else None,
             )
             # Keep the em-box centred in the cell, but preserve the glyph's
             # natural position inside that em-box (so commas stay low-left and
@@ -628,6 +705,7 @@ def _render_body_pages(
                 rot_sigma=0.011 + 0.025 * wild,
                 shear_sigma=0.008 + 0.022 * wild,
                 elastic=0.60 + 0.95 * wild,
+                sprite=glyph_provider(char) if glyph_provider is not None else None,
             )
             cx_target = (
                 xy[0] + (left + right) / 2.0
@@ -644,14 +722,136 @@ def _render_body_pages(
             draw.bitmap((px, py), glyph_bin, fill=255)
         except Exception:
             draw._image.paste(255, (px, py), glyph_bin)
+        try:
+            image_id = id(draw._image)
+            if image_id not in marks_by_image:
+                marks_by_image[image_id] = []
+                page_key_order.append(image_id)
+            marks_by_image[image_id].append(
+                {
+                    "char": char,
+                    "cx": float(cx_target),
+                    "cy": float(cy_target),
+                    "size": float(cell * 0.82 if is_grid else font.size),
+                }
+            )
+        except Exception:
+            pass
         return advance
 
     with _HANDRIGHT_PATCH_LOCK:
         hr_core._draw_char = variant_draw_char
         try:
-            return list(handwrite(body, template, seed=seed))
+            pages = list(handwrite(body, template, seed=seed))
         finally:
             hr_core._draw_char = original_draw_char
+    marks_by_page = [marks_by_image.get(key, []) for key in page_key_order]
+    if len(marks_by_page) < len(pages):
+        marks_by_page += [[] for _ in range(len(pages) - len(marks_by_page))]
+    return pages, marks_by_page[: len(pages)]
+
+
+TYPO_MAP = {
+    "的": "地", "地": "的", "得": "的", "在": "再", "再": "在", "做": "作", "作": "做",
+    "他": "她", "她": "他", "它": "他", "己": "已", "已": "己", "未": "末", "末": "未",
+    "人": "入", "入": "人", "大": "太", "太": "大", "白": "百", "百": "白", "木": "本",
+    "本": "木", "目": "日", "日": "目", "千": "干", "干": "千", "土": "士", "士": "土",
+    "王": "玉", "玉": "王", "天": "夫", "夫": "天", "问": "间", "间": "问", "进": "近",
+    "近": "进", "快": "块", "块": "快", "清": "情", "情": "清", "请": "情", "带": "戴",
+    "戴": "带", "象": "像", "像": "象", "座": "坐", "坐": "座", "拨": "拔", "拔": "拨",
+    "幸": "辛", "辛": "幸", "买": "卖", "卖": "买", "准": "淮", "淮": "准",
+}
+
+_CORRECTION_SKIP = set("，。、；：！？…—（）《》“”‘’【】,.!?;:\"'()[]{}—… ")
+
+
+def _apply_typos(body: str, rate: float, seed: int) -> tuple[str, int]:
+    """Deliberately replace a few characters with look-alike wrong characters."""
+    if rate <= 0:
+        return body, 0
+    rng = random.Random(seed ^ 0x7A17)
+    out: list[str] = []
+    count = 0
+    probability = min(1.0, max(0.0, rate / 100.0))
+    for ch in body:
+        replacement = TYPO_MAP.get(ch)
+        if replacement and rng.random() < probability:
+            out.append(replacement)
+            count += 1
+        else:
+            out.append(ch)
+    return "".join(out), count
+
+
+def _apply_corrections(
+    alpha: np.ndarray,
+    marks: list[dict[str, Any]],
+    rate: float,
+    seed: int,
+    font_path: Path,
+    glyph_provider: Callable[[str], Image.Image | None] | None = None,
+) -> np.ndarray:
+    """Cross out some characters with pen scribbles and rewrite them small above."""
+    if not marks or rate <= 0:
+        return alpha
+    probability = min(1.0, max(0.0, rate / 100.0))
+    rng = random.Random(seed ^ 0x51C0)
+    np_rng = np.random.default_rng((seed ^ 0x51C0) & 0x7FFFFFFF)
+    selected = [
+        m for m in marks
+        if str(m.get("char") or "").strip()
+        and m.get("char") not in _CORRECTION_SKIP
+        and rng.random() < probability
+    ]
+    if not selected:
+        return alpha
+    overlay = Image.new("L", (A4_W, A4_H), 0)
+    draw = ImageDraw.Draw(overlay)
+    for mark in selected:
+        char = str(mark.get("char") or "")
+        cx, cy = float(mark["cx"]), float(mark["cy"])
+        size = max(34.0, float(mark.get("size") or 80.0))
+        left, right = cx - size * 0.48, cx + size * 0.48
+        width = max(3, int(size * 0.055))
+        # Slashing passes, like a pen quickly crossing out a wrong character.
+        draw.line(
+            [(left, cy + size * 0.20 + rng.uniform(-3, 3)), (right, cy - size * 0.16 + rng.uniform(-3, 3))],
+            fill=rng.randint(210, 250), width=width,
+        )
+        draw.line(
+            [(left + size * 0.04, cy - size * 0.12), (right - size * 0.02, cy + size * 0.22)],
+            fill=rng.randint(190, 240), width=max(2, width - 1),
+        )
+        # A couple of loose loops/overshoots.
+        for _ in range(rng.randint(1, 2)):
+            pts = []
+            for _t in range(rng.randint(5, 8)):
+                pts.append(
+                    (
+                        cx + rng.uniform(-0.44, 0.44) * size,
+                        cy + rng.uniform(-0.30, 0.32) * size,
+                    )
+                )
+            draw.line(pts, fill=rng.randint(170, 225), width=max(2, width - 1), joint="curve")
+        # Rewrite the correct character in smaller hand above/right.
+        try:
+            csize = max(26, int(size * 0.56))
+            cfont = _truetype(str(font_path), csize)
+            glyph, cs, ink_cx, ink_cy = _glyph_variant_mask(
+                cfont, char, rng, np_rng,
+                sx=1.0 + rng.gauss(0, 0.025),
+                sy=1.0 + rng.gauss(0, 0.025),
+                rot_sigma=0.035, shear_sigma=0.025, elastic=1.0,
+                sprite=glyph_provider(char) if glyph_provider is not None else None,
+            )
+            tx = cx + size * 0.34 + rng.gauss(0, size * 0.035)
+            ty = cy - size * 0.60 + rng.gauss(0, size * 0.035)
+            px = int(round(tx - ink_cx))
+            py = int(round(ty - ink_cy))
+            overlay.paste(255, (px, py), glyph)
+        except Exception:
+            pass
+    return np.maximum(alpha, np.asarray(overlay, dtype=np.float32))
 
 
 def _warp_alpha(
@@ -959,7 +1159,7 @@ def _safe_filename(name: str, default: str = "手写稿") -> str:
     return name[:40] or default
 
 
-def _export_pdf(png_paths: list[Path], pdf_path: Path) -> None:
+def _export_pdf(png_paths: list[Path], pdf_path: Path, dpi: int = DPI) -> None:
     try:
         import img2pdf
 
@@ -967,7 +1167,7 @@ def _export_pdf(png_paths: list[Path], pdf_path: Path) -> None:
         pdf_path.write_bytes(pdf_bytes)
     except Exception:
         first, *rest = [Image.open(p).convert("RGB") for p in png_paths]
-        first.save(pdf_path, "PDF", resolution=DPI, save_all=True, append_images=rest)
+        first.save(pdf_path, "PDF", resolution=dpi, save_all=True, append_images=rest)
 
 
 # ---------------------------------------------------------------------------
@@ -987,6 +1187,12 @@ def render_handwriting(
     show_page_numbers: bool = True,
     indent: bool = True,
     presentation: str = "photo",
+    position_messiness: float | None = None,
+    stroke_messiness: float | None = None,
+    correction_rate: float = 0.0,
+    typo_rate: float = 0.0,
+    word_spacing: float | None = None,
+    dpi: int = 300,
     seed: int | None = None,
 ) -> dict[str, Any]:
     """Render text and return metadata with URLs served by the Flask app."""
@@ -995,16 +1201,22 @@ def render_handwriting(
     signature = (signature or "").strip()[:80]
     font = resolve_font(font_id)
     font_path = Path(font["file"])
-    paper_id = paper_id if paper_id in {p["id"] for p in PAPER_DEFS} else "lined"
+    paper_catalog = _paper_catalog()
+    paper_ids = {p["id"] for p in paper_catalog}
+    paper_id = paper_id if paper_id in paper_ids else "lined"
     presentation = presentation if presentation in {p["id"] for p in PRESENTATION_DEFS} else "photo"
     ink = normalize_ink(ink_hex)
     neatness = _clamp(neatness, 0, 100, 76)
-    font_size = int(round(_clamp(font_size, 68, 104, 86)))
+    font_size = int(round(_clamp(font_size, 68, 110, 86)))
     line_spacing = int(round(_clamp(line_spacing, 96, 158, 116)))
     line_spacing = max(line_spacing, font_size + 18)
+    correction_rate = _clamp(correction_rate, 0, 100, 0)
+    typo_rate = _clamp(typo_rate, 0, 100, 0)
+    dpi = 600 if int(round(_clamp(dpi, 300, 600, 300))) >= 600 else 300
     seed = int(seed) if seed is not None else secrets.randbelow(2**31 - 1)
 
     body, char_count = prepare_body(text, indent=indent)
+    body, typo_count = _apply_typos(body, typo_rate, seed)
     if title and signature:
         body_top = 432
     elif title:
@@ -1015,16 +1227,46 @@ def render_handwriting(
         body_top = 226
     bottom_margin = 222
 
-    # Geometry is computed from the same grid rules; ink is rendered on plain white.
-    grid = _grid_metrics(font_size, body_top, bottom_margin) if paper_id == "grid" else None
+    legacy_wild = 1.0 - neatness / 100.0
+    if position_messiness is not None:
+        layout_wild = 0.02 + 0.72 * _clamp(position_messiness, 0, 100, 28) / 100.0
+    else:
+        layout_wild = legacy_wild
+    if stroke_messiness is not None:
+        glyph_wild = 0.02 + 0.76 * _clamp(stroke_messiness, 0, 100, 28) / 100.0
+    else:
+        glyph_wild = legacy_wild
+    layout_wild = _clamp(layout_wild, 0.0, 0.85, 0.22)
+    glyph_wild = _clamp(glyph_wild, 0.0, 0.85, 0.22)
 
-    wild = 1.0 - neatness / 100.0
-    line_sigma = 0.9 + 2.8 * wild
-    font_sigma = 0.40 + 1.9 * wild
-    word_sigma = 0.40 + 1.85 * wild
-    x_sigma = 1.0 + 3.6 * wild
-    y_sigma = 0.9 + 3.1 * wild
-    theta_sigma = 0.015 + 0.055 * wild
+    # Geometry is computed from the same grid rules; ink is rendered on plain white.
+    grid = _grid_metrics(font_size, body_top, bottom_margin, 8) if paper_id == "grid" else None
+    if word_spacing is None:
+        spacing_px = 8 if grid is not None else 6
+    else:
+        spacing_px = int(round(_clamp(word_spacing, 2, 24, 8)))
+    if grid is not None:
+        grid = _grid_metrics(font_size, body_top, bottom_margin, spacing_px)
+
+    line_sigma = 0.9 + 2.8 * layout_wild
+    font_sigma = 0.40 + 1.9 * layout_wild
+    word_sigma = 0.40 + 1.85 * layout_wild
+    x_sigma = 1.0 + 3.6 * layout_wild
+    y_sigma = 0.9 + 3.1 * layout_wild
+    theta_sigma = 0.015 + 0.055 * layout_wild
+
+    # Optional personal handwriting glyphs (fallback = the base font).
+    glyph_provider: Callable[[str], Image.Image | None] | None = None
+    if font.get("kind") == "personal" and font.get("glyphs_dir"):
+        glyph_cache: dict[str, Image.Image | None] = {}
+        glyph_dir = str(font["glyphs_dir"])
+
+        def _provider(ch: str) -> Image.Image | None:
+            if ch not in glyph_cache:
+                glyph_cache[ch] = get_personal_glyph(glyph_dir, ch)
+            return glyph_cache[ch]
+
+        glyph_provider = _provider
 
     font_obj = _truetype(str(font_path), font_size)
     white = Image.new("RGB", (A4_W, A4_H), (255, 255, 255))
@@ -1044,7 +1286,7 @@ def render_handwriting(
             word_spacing=grid["word_spacing"],
             line_spacing_sigma=line_sigma * 0.5,
             font_size_sigma=0.0,
-            word_spacing_sigma=0.35 + 1.6 * wild,
+            word_spacing_sigma=0.35 + 1.6 * glyph_wild,
             perturb_x_sigma=x_sigma * 0.80,
             perturb_y_sigma=y_sigma * 0.80,
             perturb_theta_sigma=theta_sigma * 0.80,
@@ -1060,7 +1302,7 @@ def render_handwriting(
             top_margin=body_top,
             right_margin=205,
             bottom_margin=bottom_margin,
-            word_spacing=6,
+            word_spacing=spacing_px,
             line_spacing_sigma=line_sigma,
             font_size_sigma=font_sigma,
             word_spacing_sigma=word_sigma,
@@ -1070,7 +1312,9 @@ def render_handwriting(
         )
 
     try:
-        ink_pages = _render_body_pages(body, template, seed, wild=wild, grid=grid)
+        ink_pages, marks_by_page = _render_body_pages(
+            body, template, seed, wild=glyph_wild, grid=grid, glyph_provider=glyph_provider
+        )
     except Exception as exc:
         raise RenderError(f"排版没有成功：{exc}") from exc
     if not ink_pages:
@@ -1083,6 +1327,7 @@ def render_handwriting(
         title=title,
         meta=signature,
         show_page_numbers=show_page_numbers,
+        glyph_provider=glyph_provider,
     )
 
     stamp = datetime.now()
@@ -1101,14 +1346,24 @@ def render_handwriting(
             body_top=body_top,
             bottom_margin=bottom_margin,
             seed=page_seed,
+            word_spacing=spacing_px,
         )
         # Handright paints black on white; treat darkness as ink coverage.
         body_alpha = 255.0 - np.asarray(ink_page.convert("L"), dtype=np.float32)
         alpha = np.maximum(body_alpha, header_masks[index - 1])
+        if correction_rate > 0:
+            alpha = _apply_corrections(
+                alpha,
+                marks_by_page[index - 1] if index - 1 < len(marks_by_page) else [],
+                correction_rate,
+                page_seed,
+                font_path,
+                glyph_provider,
+            )
         alpha = _warp_alpha(
             alpha,
             page_seed,
-            wild,
+            layout_wild,
             bg=page_bg,
             strength=0.72 if grid is not None else 1.0,
             line_step=float(grid["cell"]) if grid is not None else float(line_spacing),
@@ -1120,15 +1375,22 @@ def render_handwriting(
         page = _apply_scan_finish(page, page_seed, strength=1.0)
 
         png_path = out_dir / f"page-{index}.png"
-        page.save(png_path, "PNG", dpi=(DPI, DPI), compress_level=2)
+        if dpi == 600:
+            page_out = page.resize((A4_W * 2, A4_H * 2), Image.Resampling.LANCZOS)
+            page_out = page_out.filter(ImageFilter.UnsharpMask(radius=1.2, percent=38, threshold=2))
+        else:
+            page_out = page
+        page_out.save(png_path, "PNG", dpi=(dpi, dpi), compress_level=2)
         preview = page.copy()
         preview.thumbnail((1150, 1628), Image.Resampling.LANCZOS)
         preview_path = out_dir / f"preview-{index}.jpg"
         preview.save(preview_path, "JPEG", quality=87, optimize=False)
 
-        photo, photo_preview = _make_photo_scene(page, page_seed + 404)
+        photo_full, photo_preview = _make_photo_scene(page, page_seed + 404)
+        if dpi == 600:
+            photo_full = photo_full.resize((PHOTO_W * 2, PHOTO_H * 2), Image.Resampling.LANCZOS)
         photo_path = out_dir / f"photo-{index}.jpg"
-        photo.save(photo_path, "JPEG", quality=92, optimize=False, subsampling=1)
+        photo_full.save(photo_path, "JPEG", quality=92, optimize=False, subsampling=1)
         photo_preview_path = out_dir / f"photo-preview-{index}.jpg"
         photo_preview.save(photo_preview_path, "JPEG", quality=87, optimize=False)
 
@@ -1140,18 +1402,20 @@ def render_handwriting(
                 "preview": f"/outputs/{out_id}/preview-{index}.jpg",
                 "photo": f"/outputs/{out_id}/photo-{index}.jpg",
                 "photo_preview": f"/outputs/{out_id}/photo-preview-{index}.jpg",
-                "photo_width": PHOTO_W,
-                "photo_height": PHOTO_H,
+                "png_width": page_out.width,
+                "png_height": page_out.height,
+                "photo_width": photo_full.width,
+                "photo_height": photo_full.height,
             }
         )
 
     pdf_name = "手写稿.pdf"
-    _export_pdf(png_paths, out_dir / pdf_name)
+    _export_pdf(png_paths, out_dir / pdf_name, dpi=dpi)
     elapsed = round(time.perf_counter() - t0, 2)
     title_for_file = _safe_filename(title or (body.replace("　", "").split("\n")[0][:18]), "手写稿")
     date_part = stamp.strftime("%Y%m%d")
     download_stem = f"{title_for_file}_{date_part}"
-    paper_name = next((p["name"] for p in PAPER_DEFS if p["id"] == paper_id), paper_id)
+    paper_name = next((p["name"] for p in paper_catalog if p["id"] == paper_id), paper_id)
     presentation_name = next(
         (p["name"] for p in PRESENTATION_DEFS if p["id"] == presentation), presentation
     )
@@ -1172,6 +1436,13 @@ def render_handwriting(
         "presentation_name": presentation_name,
         "ink_hex": f"#{ink[0]:02x}{ink[1]:02x}{ink[2]:02x}",
         "neatness": neatness,
+        "position_messiness": round(100 * max(0.0, (layout_wild - 0.02) / 0.72), 1),
+        "stroke_messiness": round(100 * max(0.0, (glyph_wild - 0.02) / 0.76), 1),
+        "correction_rate": round(correction_rate, 1),
+        "typo_rate": round(typo_rate, 1),
+        "typo_count": typo_count,
+        "word_spacing": spacing_px,
+        "dpi": dpi,
         "font_size": font_size,
         "line_spacing": line_spacing,
         "seed": seed,
@@ -1181,7 +1452,7 @@ def render_handwriting(
         "pdf_name": pdf_name,
         "pages": pages_payload,
         "preview": first_preview,
-        "version": "1.1",
+        "version": "2.0",
     }
     (out_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     _prune_outputs()

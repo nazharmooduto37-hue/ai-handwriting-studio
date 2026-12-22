@@ -22,13 +22,16 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request, send_file, send_from_directory
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from config import (
     APP_NAME,
+    APP_TAGLINE,
     APP_VERSION,
     DATA_DIR,
     EXTERNAL_PRESETS,
     FONT_DEFS,
+    FONT_WORKSHOP_CHARS,
     GENRE_CHIPS,
     INK_OPTIONS,
     LENGTH_OPTIONS,
@@ -42,6 +45,17 @@ from config import (
     TONE_OPTIONS,
 )
 from ai_writer import AIError, generate_article, load_settings, local_writer, save_settings
+from document_ingest import IngestError, ingest_document
+from font_store import (
+    AssetError,
+    delete_custom_font,
+    delete_custom_paper,
+    delete_personal_font,
+    list_custom_papers,
+    save_custom_font,
+    save_custom_paper,
+    save_personal_font,
+)
 from handwriting_engine import (
     RenderError,
     available_fonts,
@@ -87,7 +101,12 @@ def create_app() -> Flask:
     app = Flask(__name__, template_folder=str(ROOT / "app" / "templates"), static_folder=str(STATIC_DIR))
     app.config["JSON_AS_ASCII"] = False
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
+    app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
     log = logging.getLogger("ai_handwriting.web")
+
+    @app.errorhandler(RequestEntityTooLarge)
+    def _too_large(_exc):
+        return jsonify(ok=False, error="上传的文件超过 32 MB，请压缩或拆分后再试。"), 413
 
     try:
         make_font_samples(STATIC_DIR)
@@ -114,6 +133,17 @@ def create_app() -> Flask:
     def ping():
         return jsonify(ok=True, app=APP_ID, version=APP_VERSION)
 
+    def papers_payload() -> list[dict[str, object]]:
+        out: list[dict[str, object]] = []
+        for item in PAPER_DEFS:
+            out.append({**item, "kind": "builtin", "thumb_url": f"/static/paper-thumbs/{item['id']}.jpg"})
+        try:
+            for item in list_custom_papers():
+                out.append({**item, "kind": "custom", "thumb_url": f"/static/paper-thumbs/{item['id']}.jpg"})
+        except Exception:
+            pass
+        return out
+
     @app.get("/api/status")
     def status():
         settings = load_settings()
@@ -122,8 +152,9 @@ def create_app() -> Flask:
             ok=True,
             app=APP_ID,
             version=APP_VERSION,
+            tagline=APP_TAGLINE,
             fonts=fonts,
-            papers=PAPER_DEFS,
+            papers=papers_payload(),
             presentations=PRESENTATION_DEFS,
             inks=INK_OPTIONS,
             lengths=[{"id": key, **value} for key, value in LENGTH_OPTIONS.items()],
@@ -138,9 +169,98 @@ def create_app() -> Flask:
                 "error": local_writer.state.error,
                 "model": LOCAL_MODEL_NAME,
             },
+            font_workshop_chars=FONT_WORKSHOP_CHARS,
+            max_upload_bytes=32 * 1024 * 1024,
             outputs_dir=str(OUTPUTS_DIR),
             root=str(ROOT),
         )
+
+    @app.post("/api/extract")
+    def extract_document():
+        upload = request.files.get("file")
+        if upload is None or not upload.filename:
+            return jsonify(ok=False, error="请选择一个 Word、PDF、图片或文本文件。"), 400
+        try:
+            data = upload.read()
+            result = ingest_document(upload.filename, data)
+            return jsonify(**result)
+        except IngestError as exc:
+            return jsonify(ok=False, error=str(exc)), 400
+        except Exception as exc:
+            log.exception("Document extraction failed")
+            return jsonify(ok=False, error=f"读取文档时出现异常：{exc}"), 500
+
+    @app.post("/api/upload_font")
+    def upload_font():
+        upload = request.files.get("file")
+        if upload is None or not upload.filename:
+            return jsonify(ok=False, error="请选择一个 .ttf 或 .otf 字体文件。"), 400
+        try:
+            font = save_custom_font(upload.filename, upload.read())
+            return jsonify(
+                ok=True,
+                font={**{k: v for k, v in font.items() if k != "file"}, "sample_url": f"/static/font-samples/{font['id']}.png"},
+                fonts=available_fonts(),
+            )
+        except AssetError as exc:
+            return jsonify(ok=False, error=str(exc)), 400
+        except Exception as exc:
+            log.exception("Font upload failed")
+            return jsonify(ok=False, error=f"上传字体时出现异常：{exc}"), 500
+
+    @app.post("/api/upload_paper")
+    def upload_paper():
+        upload = request.files.get("file")
+        if upload is None or not upload.filename:
+            return jsonify(ok=False, error="请选择一张纸张背景图片。"), 400
+        try:
+            paper = save_custom_paper(upload.filename, upload.read(), str(request.form.get("name") or ""))
+            return jsonify(
+                ok=True,
+                paper={**{k: v for k, v in paper.items() if k != "file"}, "thumb_url": f"/static/paper-thumbs/{paper['id']}.jpg"},
+                papers=papers_payload(),
+            )
+        except AssetError as exc:
+            return jsonify(ok=False, error=str(exc)), 400
+        except Exception as exc:
+            log.exception("Paper upload failed")
+            return jsonify(ok=False, error=f"上传纸张背景时出现异常：{exc}"), 500
+
+    @app.post("/api/personal_font")
+    def create_personal_font():
+        payload = request.get_json(silent=True) or {}
+        try:
+            font = save_personal_font(payload)
+            return jsonify(
+                ok=True,
+                font={
+                    **{k: v for k, v in font.items() if k != "file"},
+                    "sample_url": f"/static/font-samples/{font['id']}.png",
+                },
+                fonts=available_fonts(),
+            )
+        except AssetError as exc:
+            return jsonify(ok=False, error=str(exc)), 400
+        except Exception as exc:
+            log.exception("Personal font creation failed")
+            return jsonify(ok=False, error=f"生成个人字体时出现异常：{exc}"), 500
+
+    @app.post("/api/delete_font/<font_id>")
+    def remove_font(font_id: str):
+        removed = False
+        if font_id.startswith("personal-"):
+            removed = delete_personal_font(font_id)
+        elif font_id.startswith("custom-"):
+            removed = delete_custom_font(font_id)
+        if not removed:
+            return jsonify(ok=False, error="没有找到这个自定义字体。"), 404
+        return jsonify(ok=True, fonts=available_fonts())
+
+    @app.post("/api/delete_paper/<paper_id>")
+    def remove_paper(paper_id: str):
+        if not delete_custom_paper(paper_id):
+            return jsonify(ok=False, error="没有找到这个自定义纸张。"), 404
+        return jsonify(ok=True, papers=papers_payload())
 
     @app.post("/api/ai")
     def ai_generate():
@@ -172,6 +292,12 @@ def create_app() -> Flask:
                     show_page_numbers=bool(payload.get("show_page_numbers", True)),
                     indent=bool(payload.get("indent", True)),
                     presentation=str(payload.get("presentation") or "photo"),
+                    position_messiness=payload.get("position_messiness"),
+                    stroke_messiness=payload.get("stroke_messiness"),
+                    correction_rate=payload.get("correction_rate", 0),
+                    typo_rate=payload.get("typo_rate", 0),
+                    word_spacing=payload.get("word_spacing"),
+                    dpi=payload.get("dpi", 300),
                     seed=payload.get("seed"),
                 )
             return jsonify(ok=True, **meta)

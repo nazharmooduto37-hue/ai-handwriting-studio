@@ -24,6 +24,15 @@
     inkHex: "#1f2d4d",
     length: "medium",
     neatness: 76,
+    positionMessiness: 28,
+    strokeMessiness: 28,
+    correctionRate: 3,
+    typoRate: 0,
+    wordSpacing: 6,
+    dpi: 300,
+    workshopChars: [],
+    glyphCells: [],
+    workshopBuilt: false,
     busy: false,
     current: null,
     lastAutoTitle: "",
@@ -102,6 +111,40 @@
     helpDialog: $("#helpDialog"),
     helpCloseBtn: $("#helpCloseBtn"),
     helpOkBtn: $("#helpOkBtn"),
+    fontWorkshopBtn: $("#fontWorkshopBtn"),
+    uploadDocBtn: $("#uploadDocBtn"),
+    docFileInput: $("#docFileInput"),
+    docDropZone: $("#docDropZone"),
+    docStatus: $("#docStatus"),
+    fontFileInput: $("#fontFileInput"),
+    uploadFontBtn: $("#uploadFontBtn"),
+    openFontWorkshopBtn: $("#openFontWorkshopBtn"),
+    paperFileInput: $("#paperFileInput"),
+    uploadPaperBtn: $("#uploadPaperBtn"),
+    positionRange: $("#positionRange"),
+    positionVal: $("#positionVal"),
+    strokeRange: $("#strokeRange"),
+    strokeVal: $("#strokeVal"),
+    correctionRange: $("#correctionRange"),
+    correctionVal: $("#correctionVal"),
+    typoRange: $("#typoRange"),
+    typoVal: $("#typoVal"),
+    wordSpacingRange: $("#wordSpacingRange"),
+    wordSpacingVal: $("#wordSpacingVal"),
+    dpiSeg: $("#dpiSeg"),
+    dpiVal: $("#dpiVal"),
+    fontDialog: $("#fontDialog"),
+    fontDialogCloseBtn: $("#fontDialogCloseBtn"),
+    fontCancelBtn: $("#fontCancelBtn"),
+    glyphGrid: $("#glyphGrid"),
+    glyphCount: $("#glyphCount"),
+    glyphClearBtn: $("#glyphClearBtn"),
+    personalFontName: $("#personalFontName"),
+    personalBaseFont: $("#personalBaseFont"),
+    savePersonalFontBtn: $("#savePersonalFontBtn"),
+    myFontList: $("#myFontList"),
+    workshopImportBtn: $("#workshopImportBtn"),
+    workshopFontInput: $("#workshopFontInput"),
   };
 
   function esc(value) {
@@ -112,9 +155,12 @@
 
   async function request(url, options = {}) {
     const opts = { ...options };
-    if (opts.body && typeof opts.body !== "string") {
+    if (opts.body && typeof opts.body !== "string" && !(opts.body instanceof FormData)) {
       opts.headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
       opts.body = JSON.stringify(opts.body);
+    }
+    if (opts.body instanceof FormData) {
+      opts.headers = { ...(opts.headers || {}) };
     }
     let response;
     try {
@@ -211,13 +257,15 @@
   }
 
   function renderFonts() {
-    el.fontGrid.innerHTML = state.fonts.map((font) =>
-      `<button type="button" class="font-card" data-id="${esc(font.id)}" title="${esc(font.desc)}">
-        <img src="/static/font-samples/${esc(font.id)}.png" alt="" onerror="this.style.display='none'">
+    el.fontGrid.innerHTML = state.fonts.map((font) => {
+      const sample = font.sample_url || `/static/font-samples/${encodeURIComponent(font.id)}.png`;
+      const tag = font.kind === "personal" ? "我的" : font.kind === "custom" ? "上传" : "";
+      return `<button type="button" class="font-card${font.kind === "builtin" ? "" : " user-font"}" data-id="${esc(font.id)}" title="${esc(font.desc)}">
+        <span class="font-sample-wrap"><img src="${esc(sample)}" alt="" onerror="this.style.display='none'">${tag ? `<i class="font-owner-tag">${tag}</i>` : ""}</span>
         <span class="font-name">${esc(font.name)}</span>
         <span class="font-desc">${esc(font.desc)}</span>
-      </button>`
-    ).join("");
+      </button>`;
+    }).join("");
     $$(".font-card", el.fontGrid).forEach((btn) => {
       btn.addEventListener("click", () => selectFont(btn.dataset.id));
     });
@@ -235,14 +283,23 @@
     if (persist) saveDraft();
   }
 
+  function replaceFonts(fonts) {
+    state.fonts = fonts || [];
+    if (!state.fonts.some((f) => f.id === state.selectedFont)) {
+      state.selectedFont = state.fonts[0] ? state.fonts[0].id : "yozai";
+    }
+    renderFonts();
+  }
+
   function renderPapers() {
-    el.paperGrid.innerHTML = state.papers.map((paper) =>
-      `<button type="button" class="paper-card" data-id="${esc(paper.id)}" title="${esc(paper.desc)}">
-        <span class="paper-swatch" style="background-image:url('/static/paper-thumbs/${esc(paper.id)}.jpg')"></span>
+    el.paperGrid.innerHTML = state.papers.map((paper) => {
+      const thumb = paper.thumb_url || `/static/paper-thumbs/${encodeURIComponent(paper.id)}.jpg`;
+      return `<button type="button" class="paper-card" data-id="${esc(paper.id)}" title="${esc(paper.desc)}">
+        <span class="paper-swatch" style="background-image:url('${esc(thumb)}')"></span>
         <span class="paper-name">${esc(paper.name)}</span>
         <span class="paper-desc">${esc(paper.desc)}</span>
-      </button>`
-    ).join("");
+      </button>`;
+    }).join("");
     $$(".paper-card", el.paperGrid).forEach((btn) => {
       btn.addEventListener("click", () => selectPaper(btn.dataset.id));
     });
@@ -325,13 +382,50 @@
     if (persist) saveDraft();
   }
 
-  function selectNeatness(value, persist = true) {
+  const NEAT_PRESETS = {
+    90: { pos: 6, stroke: 6, label: "工整 · 稳稳当当" },
+    76: { pos: 28, stroke: 28, label: "自然 · 轻微手写起伏" },
+    48: { pos: 60, stroke: 64, label: "随性 · 明显的手写起伏" },
+  };
+
+  function updateMessinessUI() {
+    const activeNeat = Object.keys(NEAT_PRESETS).find((key) => {
+      const preset = NEAT_PRESETS[key];
+      return Number(state.positionMessiness) === preset.pos && Number(state.strokeMessiness) === preset.stroke;
+    });
+    $$("button", el.neatSeg).forEach((b) => b.classList.toggle("active", Number(b.dataset.neat) === Number(activeNeat)));
+    el.neatnessLabel.textContent = activeNeat
+      ? NEAT_PRESETS[activeNeat].label
+      : `自定义 · 位置 ${state.positionMessiness}% / 笔画 ${state.strokeMessiness}%`;
+    el.positionRange.value = state.positionMessiness;
+    el.positionVal.textContent = `${state.positionMessiness}%`;
+    el.strokeRange.value = state.strokeMessiness;
+    el.strokeVal.textContent = `${state.strokeMessiness}%`;
+  }
+
+  function selectNeatness(value, persist = true, applyPreset = true) {
     state.neatness = Number(value);
-    $$("button", el.neatSeg).forEach((b) => b.classList.toggle("active", Number(b.dataset.neat) === state.neatness));
-    if (state.neatness >= 85) el.neatnessLabel.textContent = "工整 · 稳稳当当";
-    else if (state.neatness >= 64) el.neatnessLabel.textContent = "自然 · 轻微笔画扰动";
-    else el.neatnessLabel.textContent = "随性 · 明显的手写起伏";
+    if (applyPreset) {
+      const preset = NEAT_PRESETS[state.neatness];
+      if (preset) {
+        state.positionMessiness = preset.pos;
+        state.strokeMessiness = preset.stroke;
+      }
+    }
+    updateMessinessUI();
     if (persist) saveDraft();
+  }
+
+  function syncAdvancedUI() {
+    el.correctionRange.value = state.correctionRate;
+    el.correctionVal.textContent = `${state.correctionRate}%`;
+    el.typoRange.value = state.typoRate;
+    el.typoVal.textContent = `${state.typoRate}%`;
+    el.wordSpacingRange.value = state.wordSpacing;
+    el.wordSpacingVal.textContent = String(state.wordSpacing);
+    $$("button", el.dpiSeg).forEach((b) => b.classList.toggle("active", Number(b.dataset.dpi) === Number(state.dpi)));
+    el.dpiVal.textContent = `${state.dpi} DPI`;
+    updateMessinessUI();
   }
 
   function updateCharCount() {
@@ -352,6 +446,12 @@
       length: state.length,
       tone: el.toneSelect.value,
       neatness: state.neatness,
+      positionMessiness: state.positionMessiness,
+      strokeMessiness: state.strokeMessiness,
+      correctionRate: state.correctionRate,
+      typoRate: state.typoRate,
+      wordSpacing: state.wordSpacing,
+      dpi: state.dpi,
       fontSize: Number(el.fontSizeRange.value),
       lineSpacing: Number(el.lineSpacingRange.value),
       indent: el.indentChk.checked,
@@ -396,7 +496,14 @@
     if (typeof draft.tone === "string" && state.tones.includes(draft.tone)) el.toneSelect.value = draft.tone;
     if (typeof draft.lastAutoTitle === "string") state.lastAutoTitle = draft.lastAutoTitle;
     if (Number.isFinite(Number(draft.neatness))) state.neatness = Number(draft.neatness);
-    if (Number.isFinite(Number(draft.fontSize))) el.fontSizeRange.value = Math.min(102, Math.max(68, Number(draft.fontSize)));
+    if (Number.isFinite(Number(draft.positionMessiness))) state.positionMessiness = Math.min(100, Math.max(0, Math.round(Number(draft.positionMessiness))));
+    if (Number.isFinite(Number(draft.strokeMessiness))) state.strokeMessiness = Math.min(100, Math.max(0, Math.round(Number(draft.strokeMessiness))));
+    if (Number.isFinite(Number(draft.correctionRate))) state.correctionRate = Math.min(100, Math.max(0, Math.round(Number(draft.correctionRate))));
+    if (Number.isFinite(Number(draft.typoRate))) state.typoRate = Math.min(100, Math.max(0, Math.round(Number(draft.typoRate))));
+    if (Number.isFinite(Number(draft.wordSpacing))) state.wordSpacing = Math.min(24, Math.max(2, Math.round(Number(draft.wordSpacing))));
+    if (Number(draft.dpi) === 600) state.dpi = 600;
+    else if (Number(draft.dpi) === 300) state.dpi = 300;
+    if (Number.isFinite(Number(draft.fontSize))) el.fontSizeRange.value = Math.min(110, Math.max(68, Number(draft.fontSize)));
     if (Number.isFinite(Number(draft.lineSpacing))) el.lineSpacingRange.value = Math.min(154, Math.max(96, Number(draft.lineSpacing)));
     if (typeof draft.indent === "boolean") el.indentChk.checked = draft.indent;
     if (typeof draft.showPageNumbers === "boolean") el.pageNumberChk.checked = draft.showPageNumbers;
@@ -408,10 +515,10 @@
     selectFont(state.selectedFont, false);
     selectPaper(state.selectedPaper, false);
     selectPresentation(state.selectedPresentation, false);
-    selectNeatness(state.neatness, false);
     setInk(state.inkHex, currentInkName(), false);
     el.fontSizeVal.textContent = el.fontSizeRange.value;
     if (state.selectedPaper !== "grid") el.lineSpacingVal.textContent = el.lineSpacingRange.value;
+    syncAdvancedUI();
     updateCharCount();
   }
 
@@ -454,10 +561,21 @@
       notes: ["正在铺好真实纸纹…", "正在逐字誊写…", "正在调墨、晕染与光影…", "正在拍摄桌面实拍并装订 PDF…"],
       tail: "A4 · 300 DPI 高清渲染 + 桌面实拍，页数较多时需要多等几秒。",
     },
+    extract: {
+      title: "正在识别文档",
+      text: "正在读取文件…",
+      notes: ["正在读取文件…", "正在提取段落与表格…", "图片 / 扫描页正在本机 OCR…", "正在整理识别结果…"],
+      tail: "Word / PDF 文字层秒开；图片和扫描 PDF 需要本机 OCR，通常几秒到十几秒，文件不会上传。",
+    },
   };
 
   function showLoading(kind) {
-    const copy = LOADING_COPY[kind] || LOADING_COPY.write;
+    const copy = { ...(LOADING_COPY[kind] || LOADING_COPY.write) };
+    if (kind === "render") {
+      copy.tail = state.dpi === 600
+        ? "600 DPI 高清输出（4960×7016）+ 逐字变体、墨迹与桌面实拍，页数较多时需要更久。"
+        : "A4 · 300 DPI 高清渲染 + 桌面实拍，页数较多时需要多等几秒。";
+    }
     el.loadingTitle.textContent = copy.title;
     el.loadingText.textContent = copy.text;
     el.loadingNote.textContent = copy.tail || "";
@@ -570,10 +688,11 @@
     const mode = meta.presentation === "photo" ? "photo" : "scan";
     const presentationName = meta.presentation_name || (mode === "photo" ? "桌面实拍" : "扫描纸面");
     const { pages, pdfHref, baseName } = pagesPayload(meta);
-    el.previewSub.textContent = `${meta.page_count} 页 · ${meta.char_count} 字 · ${presentationName} · ${meta.font_name || ""} · ${meta.paper_name || ""}`;
+    const dpi = Number(meta.dpi) === 600 ? 600 : 300;
+    el.previewSub.textContent = `${meta.page_count} 页 · ${meta.char_count} 字 · ${dpi} DPI · ${presentationName} · ${meta.font_name || ""} · ${meta.paper_name || ""}`;
     el.downloadPdfBtn.href = pdfHref;
     el.downloadPdfBtn.setAttribute("download", `${baseName}.pdf`);
-    el.downloadPdfBtn.title = "PDF 始终是 A4 · 300 DPI 的平面扫描版，可直接打印";
+    el.downloadPdfBtn.title = `PDF 是 A4 平面版（${dpi} DPI），可直接打印`;
     el.downloadZipBtn.onclick = () => {
       window.location.href = `/api/zip/${encodeURIComponent(meta.id)}`;
     };
@@ -585,8 +704,11 @@
       <div class="result-facts">
         <span>共 <b>${esc(meta.page_count)}</b> 页</span>
         <span><b>${esc(meta.char_count)}</b> 字</span>
+        <span>${esc(dpi)} DPI</span>
         <span>${esc(presentationName)}</span>
         <span>${esc(meta.font_name || "")} · ${esc(meta.paper_name || "")}</span>
+        ${meta.correction_rate ? `<span>涂改 ${esc(meta.correction_rate)}%</span>` : ""}
+        ${meta.typo_count ? `<span>错字 ${esc(meta.typo_count)} 处</span>` : ""}
         <span>用时 <b>${esc(meta.elapsed)}</b> 秒</span>
       </div>`;
     el.pagesContainer.innerHTML = pages.map((page, index) => {
@@ -649,6 +771,12 @@
       neatness: state.neatness,
       font_size: Number(el.fontSizeRange.value),
       line_spacing: Number(el.lineSpacingRange.value),
+      position_messiness: state.positionMessiness,
+      stroke_messiness: state.strokeMessiness,
+      correction_rate: state.correctionRate,
+      typo_rate: state.typoRate,
+      word_spacing: state.wordSpacing,
+      dpi: state.dpi,
       show_page_numbers: el.pageNumberChk.checked,
       indent: el.indentChk.checked,
     };
@@ -666,6 +794,258 @@
     } finally {
       hideLoading();
       setBusy(false);
+    }
+  }
+
+  /* ---------- Document import ---------- */
+  function setDocStatus(message, ok = false) {
+    el.docStatus.textContent = message;
+    el.docStatus.classList.toggle("ok", Boolean(ok));
+  }
+
+  async function uploadDocument(file) {
+    if (!file || state.busy) return;
+    setBusy(true);
+    showLoading("extract");
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const data = await request("/api/extract", { method: "POST", body: form });
+      const text = data.text || "";
+      el.textInput.value = text;
+      const suggested = (data.title || "").trim();
+      if (suggested && (!el.titleInput.value.trim() || el.titleInput.value.trim() === state.lastAutoTitle)) {
+        el.titleInput.value = suggested.slice(0, 40);
+        state.lastAutoTitle = el.titleInput.value;
+      }
+      updateCharCount();
+      saveDraft();
+      const meta = data.meta || {};
+      const bits = [];
+      if (meta.chars) bits.push(`${meta.chars} 字`);
+      if (meta.pages) bits.push(`${meta.pages} 页`);
+      if (meta.ocr_pages) bits.push(`OCR ${meta.ocr_pages} 页`);
+      if (meta.parser) bits.push(meta.parser);
+      setDocStatus(`已识别：${data.filename || file.name} · ${bits.join(" · ")}`, true);
+      const warningText = (meta.warnings || []).join("；");
+      toast(`识别完成，已填入正文（${meta.chars || text.replace(/\s/g, "").length} 字）。${warningText ? warningText : ""}`, "success");
+      flash(el.textInput);
+      if (window.innerWidth <= 980) {
+        $("#editorCard").scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    } catch (err) {
+      setDocStatus(err.message, false);
+      toast(err.message, "error");
+    } finally {
+      el.docFileInput.value = "";
+      hideLoading();
+      setBusy(false);
+    }
+  }
+
+  /* ---------- User assets: font & paper ---------- */
+  async function uploadFontFile(file) {
+    if (!file) return null;
+    if (!/\.(ttf|otf)$/i.test(file.name)) {
+      toast("请选择 .ttf 或 .otf 字体文件。", "error");
+      return null;
+    }
+    const form = new FormData();
+    form.append("file", file);
+    try {
+      const data = await request("/api/upload_font", { method: "POST", body: form });
+      replaceFonts(data.fonts || [...state.fonts, data.font]);
+      selectFont(data.font.id);
+      renderWorkshopFonts();
+      toast(`字体「${data.font.name}」已加入，可以直接使用。`, "success");
+      return data.font;
+    } catch (err) {
+      toast(err.message, "error");
+      return null;
+    }
+  }
+
+  async function uploadPaperFile(file) {
+    if (!file) return;
+    const stem = file.name.replace(/\.[^.]+$/, "").slice(0, 24) || "自定义纸张";
+    const form = new FormData();
+    form.append("file", file);
+    form.append("name", stem);
+    try {
+      const data = await request("/api/upload_paper", { method: "POST", body: form });
+      state.papers = data.papers || [...state.papers, data.paper];
+      state.selectedPaper = data.paper.id;
+      renderPapers();
+      selectPaper(data.paper.id);
+      toast(`纸张「${data.paper.name}」已加入。`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      el.paperFileInput.value = "";
+    }
+  }
+
+  /* ---------- Personal font workshop ---------- */
+  const workshop = { cells: [], drawing: null };
+
+  function workshopBaseFonts() {
+    return state.fonts.filter((font) => font.kind !== "personal");
+  }
+
+  function renderWorkshopFonts() {
+    const baseFonts = workshopBaseFonts();
+    const previous = el.personalBaseFont.value;
+    el.personalBaseFont.innerHTML = baseFonts.map((font) =>
+      `<option value="${esc(font.id)}">${esc(font.name)}</option>`
+    ).join("");
+    if (baseFonts.some((font) => font.id === previous)) {
+      el.personalBaseFont.value = previous;
+    } else {
+      const fallback = baseFonts.find((font) => font.id === "yozai") || baseFonts[0];
+      if (fallback) el.personalBaseFont.value = fallback.id;
+    }
+
+    const mine = state.fonts.filter((font) => font.kind === "custom" || font.kind === "personal");
+    if (!mine.length) {
+      el.myFontList.innerHTML = `<div class="my-font-empty">还没有自定义字体。写完保存后，会出现在这里。</div>`;
+      return;
+    }
+    el.myFontList.innerHTML = mine.map((font) => {
+      const sample = font.sample_url || `/static/font-samples/${encodeURIComponent(font.id)}.png`;
+      return `<div class="my-font-item">
+        <img src="${esc(sample)}" alt="">
+        <span>${esc(font.name)}<small>${esc(font.desc)}</small></span>
+        <button type="button" data-delete-font="${esc(font.id)}" title="删除这个字体" aria-label="删除字体">×</button>
+      </div>`;
+    }).join("");
+  }
+
+  async function deleteMyFont(fontId) {
+    if (!window.confirm("删除这个自定义字体吗？已经生成的手写稿不受影响。")) return;
+    try {
+      const data = await request(`/api/delete_font/${encodeURIComponent(fontId)}`, { method: "POST", body: {} });
+      replaceFonts(data.fonts || state.fonts.filter((font) => font.id !== fontId));
+      renderWorkshopFonts();
+      toast("已删除该字体。", "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  function glyphPoint(canvas, event) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (event.clientX - rect.left) * canvas.width / Math.max(1, rect.width),
+      y: (event.clientY - rect.top) * canvas.height / Math.max(1, rect.height),
+    };
+  }
+
+  function updateGlyphProgress() {
+    const count = workshop.cells.filter((cell) => cell.hasInk).length;
+    const total = workshop.cells.length;
+    el.glyphCount.textContent = count < 6 ? `已写 ${count} / ${total} · 至少 6 个` : `已写 ${count} / ${total}`;
+    el.savePersonalFontBtn.disabled = count < 6;
+    el.savePersonalFontBtn.classList.toggle("disabled", count < 6);
+  }
+
+  function clearGlyphCell(cell) {
+    cell.ctx.clearRect(0, 0, cell.canvas.width, cell.canvas.height);
+    cell.hasInk = false;
+    cell.drawing = false;
+    cell.last = null;
+    cell.el.classList.remove("done", "active");
+    updateGlyphProgress();
+  }
+
+  function buildWorkshop() {
+    if (workshop.cells.length || !(state.workshopChars || []).length) return;
+    el.glyphGrid.innerHTML = "";
+    for (const ch of state.workshopChars) {
+      const cellEl = document.createElement("div");
+      cellEl.className = "glyph-cell";
+      cellEl.dataset.char = ch;
+      cellEl.innerHTML = `<span class="glyph-hint"></span><canvas width="160" height="160"></canvas><button class="glyph-clear" type="button" aria-label="清空这一格">×</button>`;
+      cellEl.querySelector(".glyph-hint").textContent = ch;
+      const canvas = cellEl.querySelector("canvas");
+      const ctx = canvas.getContext("2d");
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = "#1f2530";
+      ctx.lineWidth = 10;
+      const cell = { char: ch, el: cellEl, canvas, ctx, hasInk: false, drawing: false, last: null };
+      const endStroke = () => {
+        if (!cell.drawing) return;
+        cell.drawing = false;
+        cell.last = null;
+        if (cell.hasInk) cell.el.classList.add("done");
+        updateGlyphProgress();
+      };
+      canvas.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        try { canvas.setPointerCapture(event.pointerId); } catch (err) { /* ignore */ }
+        cell.drawing = true;
+        cell.last = glyphPoint(canvas, event);
+        cell.el.classList.add("active");
+      });
+      canvas.addEventListener("pointermove", (event) => {
+        if (!cell.drawing) return;
+        event.preventDefault();
+        const point = glyphPoint(canvas, event);
+        if (cell.last) {
+          ctx.beginPath();
+          ctx.moveTo(cell.last.x, cell.last.y);
+          ctx.lineTo(point.x, point.y);
+          ctx.stroke();
+          cell.hasInk = true;
+        }
+        cell.last = point;
+      });
+      canvas.addEventListener("pointerup", endStroke);
+      canvas.addEventListener("pointercancel", endStroke);
+      canvas.addEventListener("pointerleave", (event) => { if (cell.drawing && event.buttons === 0) endStroke(); });
+      cellEl.querySelector(".glyph-clear").addEventListener("click", (event) => {
+        event.stopPropagation();
+        clearGlyphCell(cell);
+      });
+      workshop.cells.push(cell);
+      el.glyphGrid.appendChild(cellEl);
+    }
+    el.personalFontName.value = "我的手写体";
+    updateGlyphProgress();
+  }
+
+  function openFontWorkshop() {
+    buildWorkshop();
+    renderWorkshopFonts();
+    if (!el.fontDialog.open) el.fontDialog.showModal();
+  }
+
+  async function savePersonalFont() {
+    const glyphs = {};
+    for (const cell of workshop.cells) {
+      if (cell.hasInk) glyphs[cell.char] = cell.canvas.toDataURL("image/png");
+    }
+    const count = Object.keys(glyphs).length;
+    if (count < 6) {
+      toast("至少写 6 个字再保存；建议写完 100 字，覆盖会更完整。", "error");
+      return;
+    }
+    const name = el.personalFontName.value.trim() || "我的手写体";
+    el.savePersonalFontBtn.disabled = true;
+    el.savePersonalFontBtn.classList.add("disabled");
+    try {
+      const data = await request("/api/personal_font", {
+        method: "POST",
+        body: { name, base_font_id: el.personalBaseFont.value || "yozai", glyphs },
+      });
+      replaceFonts(data.fonts || [...state.fonts, data.font]);
+      selectFont(data.font.id);
+      el.fontDialog.close();
+      toast(`「${data.font.name}」已生成，共 ${count} 个你的字形；没写的字会用基准字体补齐。`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      updateGlyphProgress();
     }
   }
 
@@ -863,6 +1243,84 @@
     el.pageNumberChk.addEventListener("change", saveDraft);
     $$("button", el.neatSeg).forEach((btn) => btn.addEventListener("click", () => selectNeatness(btn.dataset.neat)));
 
+    el.positionRange.addEventListener("input", () => {
+      state.positionMessiness = Number(el.positionRange.value);
+      updateMessinessUI();
+      saveDraft();
+    });
+    el.strokeRange.addEventListener("input", () => {
+      state.strokeMessiness = Number(el.strokeRange.value);
+      updateMessinessUI();
+      saveDraft();
+    });
+    el.correctionRange.addEventListener("input", () => {
+      state.correctionRate = Number(el.correctionRange.value);
+      el.correctionVal.textContent = `${state.correctionRate}%`;
+      saveDraft();
+    });
+    el.typoRange.addEventListener("input", () => {
+      state.typoRate = Number(el.typoRange.value);
+      el.typoVal.textContent = `${state.typoRate}%`;
+      saveDraft();
+    });
+    el.wordSpacingRange.addEventListener("input", () => {
+      state.wordSpacing = Number(el.wordSpacingRange.value);
+      el.wordSpacingVal.textContent = String(state.wordSpacing);
+      saveDraft();
+    });
+    $$("button", el.dpiSeg).forEach((btn) => btn.addEventListener("click", () => {
+      state.dpi = Number(btn.dataset.dpi) === 600 ? 600 : 300;
+      syncAdvancedUI();
+      saveDraft();
+    }));
+
+    // Document upload / drag & drop.
+    el.uploadDocBtn.addEventListener("click", () => el.docFileInput.click());
+    el.docFileInput.addEventListener("change", () => uploadDocument(el.docFileInput.files[0]));
+    ["dragenter", "dragover"].forEach((name) => el.docDropZone.addEventListener(name, (event) => {
+      event.preventDefault();
+      el.docDropZone.classList.add("drag");
+    }));
+    ["dragleave", "drop"].forEach((name) => el.docDropZone.addEventListener(name, (event) => {
+      event.preventDefault();
+      el.docDropZone.classList.remove("drag");
+    }));
+    el.docDropZone.addEventListener("drop", (event) => {
+      const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+      if (file) uploadDocument(file);
+    });
+
+    // Custom font / paper upload.
+    el.uploadFontBtn.addEventListener("click", () => el.fontFileInput.click());
+    el.fontFileInput.addEventListener("change", async () => {
+      await uploadFontFile(el.fontFileInput.files[0]);
+      el.fontFileInput.value = "";
+    });
+    el.uploadPaperBtn.addEventListener("click", () => el.paperFileInput.click());
+    el.paperFileInput.addEventListener("change", () => uploadPaperFile(el.paperFileInput.files[0]));
+
+    // Font workshop.
+    el.fontWorkshopBtn.addEventListener("click", openFontWorkshop);
+    el.openFontWorkshopBtn.addEventListener("click", openFontWorkshop);
+    el.fontDialogCloseBtn.addEventListener("click", () => el.fontDialog.close());
+    el.fontCancelBtn.addEventListener("click", () => el.fontDialog.close());
+    el.savePersonalFontBtn.addEventListener("click", savePersonalFont);
+    el.workshopImportBtn.addEventListener("click", () => el.workshopFontInput.click());
+    el.workshopFontInput.addEventListener("change", async () => {
+      await uploadFontFile(el.workshopFontInput.files[0]);
+      el.workshopFontInput.value = "";
+      renderWorkshopFonts();
+    });
+    el.glyphClearBtn.addEventListener("click", () => {
+      if (!workshop.cells.some((cell) => cell.hasInk)) return;
+      if (!window.confirm("清空所有已经写的字？")) return;
+      workshop.cells.forEach(clearGlyphCell);
+    });
+    el.myFontList.addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-delete-font]");
+      if (btn) deleteMyFont(btn.dataset.deleteFont);
+    });
+
     el.aiWriteBtn.addEventListener("click", () => runAI("write"));
     el.polishBtn.addEventListener("click", () => runAI("polish"));
     el.expandBtn.addEventListener("click", () => runAI("expand"));
@@ -884,7 +1342,7 @@
     el.quitBtn.addEventListener("click", quitApp);
 
     el.settingsDialog.addEventListener("close", () => { /* no-op */ });
-    [el.settingsDialog, el.historyDialog, el.helpDialog].forEach(wireBackdropClose);
+    [el.settingsDialog, el.historyDialog, el.helpDialog, el.fontDialog].forEach(wireBackdropClose);
 
     document.addEventListener("keydown", (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && !document.querySelector("dialog[open]")) {
@@ -912,6 +1370,8 @@
       state.tones = data.tones || [];
       state.chips = data.chips || [];
       state.presets = data.presets || {};
+      state.workshopChars = data.font_workshop_chars || [];
+      state.papers = data.papers || [];
 
       renderChips();
       renderLengths();
@@ -922,10 +1382,10 @@
       renderInks();
       renderPresets();
       applyDraft(loadDraft());
-      selectNeatness(state.neatness, false);
       syncFromControls();
       refreshEngineUI();
       updateCharCount();
+      buildWorkshop();
     } catch (err) {
       setHint(err.message, "error");
       toast(err.message, "error");

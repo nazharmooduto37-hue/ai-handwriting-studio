@@ -1,0 +1,31 @@
+AI 手写工坊 — Document / OCR dependency notices
+=================================================
+
+python-docx 1.2.0
+  License: MIT — see python-docx-LICENSE.txt
+  https://github.com/python-openxml/python-docx
+
+pypdf 7.4.2
+  License: BSD-3-Clause — see pypdf-LICENSE.txt
+  https://github.com/py-pdf/pypdf
+
+pypdfium2 5.16.0 (bundles PDFium)
+  License: BSD-3-Clause / Apache-2.0 and bundled dependency licenses.
+  https://github.com/pypdfium2-team/pypdfium2
+  See pypdfium2-Apache-2.0.txt and pypdfium2-pdfium-binaries-notice.txt;
+  the full BUILD_LICENSES directory is installed inside .venv.
+
+RapidOCR 1.4.4 (rapidocr-onnxruntime)
+  License: Apache-2.0 — see rapidocr-Apache-2.0.txt
+  https://github.com/RapidAI/RapidOCR
+
+ONNX Runtime 1.32.0
+  License: MIT — see onnxruntime-LICENSE.txt
+  https://github.com/microsoft/onnxruntime
+
+OpenCV (opencv-python 5.1.0.95)
+  License: Apache-2.0 — see opencv-python-LICENSE.txt
+  https://github.com/opencv/opencv
+
+All of the above packages are installed into .venv by requirements.txt / setup.ps1 and are
+not vendored in this repository as source code. Their copyright belongs to their authors.
